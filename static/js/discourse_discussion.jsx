@@ -1,34 +1,80 @@
-import React from 'react';
+import React, { useEffect, useRef, useCallback } from 'react';
 import PropTypes from 'prop-types';
 
-export default class DiscussionBox extends React.Component {
+/**
+ * Normalizes a URL by removing protocol and converting to lowercase
+ * @param {string} url - The URL to normalize
+ * @returns {string} The normalized URL
+ */
+function normalizeUrl(url) {
+  return url.toLowerCase().replace(/^https?(:\/\/)?/, '');
+}
 
-  constructor(props) {
-    super(props);
-    this.postMessageReceived = this.postMessageReceived.bind(this);
+/**
+ * Calculates the vertical position of an element relative to the document
+ * @param {HTMLElement} element - The element to measure
+ * @returns {number} The vertical offset in pixels
+ */
+function findPosY(element) {
+  let top = 0;
+  let currentElement = element;
+
+  if (currentElement.offsetParent) {
+    while (currentElement.offsetParent) {
+      top += currentElement.offsetTop;
+      currentElement = currentElement.offsetParent;
+    }
+  } else if (currentElement.y) {
+    top += currentElement.y;
   }
 
-  componentDidMount() {
-    this.DiscourseEmbed = {
-      discourseUrl: this.props.discourseUrl,
-      discourseEmbedUrl: this.props.discourseEmbedUrl,
-    };
-    window.addEventListener('message', this.postMessageReceived, false);
-  }
+  return top;
+}
 
-  componentWillUnmount() {
-    window.removeEventListener('message', this.postMessageReceived);
-  }
+/**
+ * Builds a query string from an object of parameters
+ * @param {Object} params - Key-value pairs for query parameters
+ * @returns {string} The formatted query string (without leading '?')
+ */
+function buildQueryString(params) {
+  const entries = Object.entries(params);
+  if (entries.length === 0) return '';
 
-  getIframeSource() {
-    const { discourseUrl, discourseEmbedUrl, discourseUserName } = this.props;
+  return entries
+    .map(([key, value]) => `${key}=${value}`)
+    .join('&');
+}
+
+/**
+ * DiscussionBox - Embeds a Discourse discussion forum in an iframe
+ *
+ * This component handles:
+ * - Dynamic iframe height adjustment based on content
+ * - Automatic scrolling when navigating within the iframe
+ * - Secure cross-origin communication with the Discourse forum
+ *
+ * @component
+ * @example
+ * <DiscussionBox
+ *   discourseUrl="https://community.home-assistant.io/"
+ *   discourseEmbedUrl="https://developers.home-assistant.io/docs/asyncio_index"
+ *   discourseUserName="example_user"
+ * />
+ */
+export default function DiscussionBox({ discourseUrl, discourseEmbedUrl, discourseUserName }) {
+  const iframeRef = useRef(null);
+
+  /**
+   * Builds the iframe source URL with appropriate query parameters
+   */
+  const getIframeSource = useCallback(() => {
     const queryParams = {};
 
     if (discourseEmbedUrl) {
-      if (discourseEmbedUrl.indexOf('/') === 0) {
+      // Validate that the URL is not a relative path
+      if (discourseEmbedUrl.startsWith('/')) {
         console.error('discourseEmbedUrl must be a full URL, not a relative path');
       }
-
       queryParams.embed_url = encodeURIComponent(discourseEmbedUrl);
     }
 
@@ -36,78 +82,75 @@ export default class DiscussionBox extends React.Component {
       queryParams.discourse_username = discourseUserName;
     }
 
-    let src = discourseUrl + 'embed/comments';
-    const keys = Object.keys(queryParams);
-    if (keys.length > 0) {
-      src += '?';
+    const queryString = buildQueryString(queryParams);
+    return `${discourseUrl}embed/comments${queryString ? `?${queryString}` : ''}`;
+  }, [discourseUrl, discourseEmbedUrl, discourseUserName]);
 
-      for (let i = 0; i < keys.length; i++) {
-        if (i > 0) { src += '&'; }
+  /**
+   * Handles post messages from the Discourse iframe
+   * Supports:
+   * - discourse-resize: Adjusts iframe height
+   * - discourse-scroll: Scrolls to specific position within iframe
+   */
+  const handlePostMessage = useCallback((event) => {
+    if (!event || !event.data) return;
 
-        const k = keys[i];
-        src += k + '=' + queryParams[k];
-      }
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+
+    // Validate that the message originated from the discourse URL
+    const normalizedDiscourseUrl = normalizeUrl(discourseUrl);
+    const normalizedOrigin = normalizeUrl(event.origin);
+
+    if (!normalizedDiscourseUrl.includes(normalizedOrigin)) {
+      return;
     }
 
-    return src;
-  }
+    const { type, height, top } = event.data;
 
-  postMessageReceived(e) {
-    if (!e) { return; }
-
-    const iframe = this.iframe;
-    const { discourseUrl } = this.props;
-
-    if (normalizeUrl(discourseUrl).indexOf(normalizeUrl(e.origin)) === -1) { return; }
-
-    if (e.data) {
-      if (e.data.type === 'discourse-resize' && e.data.height) {
-        iframe.height = e.data.height + 'px';
-      }
-
-      if (e.data.type === 'discourse-scroll' && e.data.top) {
-        // find iframe offset
-        const destY = findPosY(iframe) + e.data.top;
-        window.scrollTo(0, destY);
-      }
+    // Handle iframe height adjustment
+    if (type === 'discourse-resize' && height) {
+      iframe.height = `${height}px`;
     }
-  }
 
-  render() {
-    return (
-      <div
-        className='discussion-box-container'
-      >
-        <iframe
-          title='discussion box'
-          ref={(el) => { this.iframe = el; }}
-          src={this.getIframeSource()}
-          id='discourse-embed-frame'
-          width='100%'
-          frameBorder='0'
-          scrolling='no'
-        />
-      </div>
-    );
-  }
-}
-
-function normalizeUrl(url) {
-  return url.toLowerCase().replace(/^https?(\:\/\/)?/, '');
-}
-
-function findPosY(obj) {
-  let top = 0;
-  if (obj.offsetParent) {
-    while (1) {
-      top += obj.offsetTop;
-      if (!obj.offsetParent) {
-        break;
-      }
-      obj = obj.offsetParent;
+    // Handle scroll positioning
+    if (type === 'discourse-scroll' && top !== undefined) {
+      const iframeOffsetY = findPosY(iframe);
+      const destY = iframeOffsetY + top;
+      window.scrollTo(0, destY);
     }
-  } else if (obj.y) {
-    top += obj.y;
-  }
-  return top;
+  }, [discourseUrl]);
+
+  // Set up and tear down the message event listener
+  useEffect(() => {
+    window.addEventListener('message', handlePostMessage, false);
+
+    return () => {
+      window.removeEventListener('message', handlePostMessage);
+    };
+  }, [handlePostMessage]);
+
+  return (
+    <div className="discussion-box-container">
+      <iframe
+        ref={iframeRef}
+        title="discussion box"
+        src={getIframeSource()}
+        id="discourse-embed-frame"
+        width="100%"
+        frameBorder="0"
+        scrolling="no"
+      />
+    </div>
+  );
 }
+
+DiscussionBox.propTypes = {
+  discourseUrl: PropTypes.string.isRequired,
+  discourseEmbedUrl: PropTypes.string.isRequired,
+  discourseUserName: PropTypes.string,
+};
+
+DiscussionBox.defaultProps = {
+  discourseUserName: null,
+};

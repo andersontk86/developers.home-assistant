@@ -1,47 +1,73 @@
-import React from 'react';
+import React, { useState } from 'react';
+import PropTypes from 'prop-types';
 
-// Styles for this element is defined in src/css/custom.css
+/**
+ * ApiEndpoint - A collapsible component for displaying API endpoint documentation
+ *
+ * @component
+ * @example
+ * <ApiEndpoint method="GET" path="/api/config" unprotected={false}>
+ *   <p>Returns the current configuration</p>
+ * </ApiEndpoint>
+ */
 
-export default class ApiEndpoint extends React.Component {
-  constructor(props){
-    super(props);
-    this.state = {
-      open: false
-    }
-    this.toggleInfo = this.toggleInfo.bind(this);
-    }
+// Styles for this element are defined in src/css/custom.css
 
-    toggleInfo(e){
-      this.setState({open: !this.state.open})
-    }
+export default function ApiEndpoint({ method, path, unprotected, children }) {
+  const [open, setOpen] = useState(false);
 
-  render() {
-    return (
-      <div className="api-endpoint">
-          <div 
-            onClick={this.toggleInfo}
-            className="api-endpoint-header"
-          >
-          <div className={`api-endpoint-method ${ this.props.method }`}>
-            {this.props.method}
-          </div>
-            <code>{this.props.path}</code>
-            <div 
-              className="api-endpoint-protection"
-              title={this.props.unprotected ?
-                "Authentication is not required for this endpoint"
-                : "Authentication is required for this endpoint"
-                }
-            >
-              {this.props.unprotected ? ("🔓") : ("🔒")}
-            </div>
-          </div>
-          {this.state.open ? (
-            <div className="api-endpoint-content">
-              {this.props.children}
-            </div>
-          ): null}
+  const toggleInfo = () => {
+    setOpen(!open);
+  };
+
+  const authTitle = unprotected
+    ? "Authentication is not required for this endpoint"
+    : "Authentication is required for this endpoint";
+
+  return (
+    <div className="api-endpoint">
+      <div
+        onClick={toggleInfo}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleInfo();
+          }
+        }}
+        className="api-endpoint-header"
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+      >
+        <div className={`api-endpoint-method ${method}`}>
+          {method}
         </div>
-    );
-  }
+        <code>{path}</code>
+        <div
+          className="api-endpoint-protection"
+          title={authTitle}
+          aria-label={authTitle}
+        >
+          {unprotected ? "🔓" : "🔒"}
+        </div>
+      </div>
+      {open && (
+        <div className="api-endpoint-content">
+          {children}
+        </div>
+      )}
+    </div>
+  );
 }
+
+ApiEndpoint.propTypes = {
+  method: PropTypes.oneOf(['GET', 'POST', 'PUT', 'DELETE', 'PATCH']).isRequired,
+  path: PropTypes.string.isRequired,
+  unprotected: PropTypes.bool,
+  children: PropTypes.node,
+};
+
+ApiEndpoint.defaultProps = {
+  unprotected: false,
+  children: null,
+};
